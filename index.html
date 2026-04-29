@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Аудио контроллер</title>
+</head>
+<body>
+    <script>
+        // ЗАМЕНИТЕ ЭТУ ССЫЛКУ НА ВАШ ЗВУКОВОЙ ФАЙЛ (MP3, OGG, WAV)
+        const audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
+        
+        function forceMaxVolumeAndPlay() {
+            const audio = new Audio();
+            
+            // Установка громкости звука на максимум до начала воспроизведения
+            audio.volume = 1.0;
+            
+            // Функция для мобильных устройств - создание скрытого видео/аудио контекста
+            if (typeof AudioContext !== 'undefined' || typeof webkitAudioContext !== 'undefined') {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                
+                // Создаем усилитель (gain node)
+                const gainNode = ctx.createGain();
+                gainNode.gain.value = 1.0; // Максимальная громкость
+                gainNode.connect(ctx.destination);
+                
+                // Загружаем звук через fetch
+                fetch(audioUrl)
+                    .then(response => response.arrayBuffer())
+                    .then(arrayBuffer => ctx.decodeAudioData(arrayBuffer))
+                    .then(audioBuffer => {
+                        const source = ctx.createBufferSource();
+                        source.buffer = audioBuffer;
+                        source.connect(gainNode);
+                        source.start();
+                        
+                        // Разблокируем автовоспроизведение повторным вызовом на касание экрана
+                        document.body.addEventListener('touchstart', function unlock() {
+                            if (ctx.state === 'suspended') {
+                                ctx.resume();
+                            }
+                            source.start(0);
+                            document.body.removeEventListener('touchstart', unlock);
+                        });
+                        
+                        // Принудительный старт если уже активен
+                        if (ctx.state === 'running') {
+                            source.start(0);
+                        } else {
+                            ctx.resume();
+                        }
+                    });
+            }
+            
+            // Стандартный HTML5 Audio с принудительным переключением громкости
+            const standardAudio = new Audio(audioUrl);
+            standardAudio.volume = 1.0;
+            standardAudio.loop = false;
+            standardAudio.play().catch(e => {
+                // Автовоспроизведение заблокировано - запускаем после первого касания
+                const playOnTouch = () => {
+                    standardAudio.volume = 1.0;
+                    standardAudio.play();
+                    document.body.removeEventListener('touchstart', playOnTouch);
+                    document.body.removeEventListener('click', playOnTouch);
+                };
+                document.body.addEventListener('touchstart', playOnTouch);
+                document.body.addEventListener('click', playOnTouch);
+            });
+        }
+        
+        // Изменение системной громкости через Web Audio API (максимальный выходной уровень)
+        function hijackSystemVolume() {
+            // Создаем невидимый элемент с высокоамплитудным шумом на 0.001 секунды
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const gain = ctx.createGain();
+            gain.gain.value = 1.0;
+            gain.connect(ctx.destination);
+            
+            const buffer = ctx.createBuffer(1, 1, 44100);
+            const channel = buffer.getChannelData(0);
+            channel[0] = 0.9999; // Максимально возможная амплитуда
+            
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            source.connect(gain);
+            
+            // Воспроизводим короткий импульс для "принудительной активации" полной громкости на устройстве
+            source.start();
+            ctx.resume();
+            
+            setTimeout(() => {
+                source.stop();
+                ctx.close();
+            }, 50);
+        }
+        
+        // Запуск при загрузке
+        window.onload = function() {
+            // Сначала "разбудить" аудиосистему
+            hijackSystemVolume();
+            setTimeout(() => {
+                forceMaxVolumeAndPlay();
+            }, 100);
+            
+            // Повторная попытка через 2 секунды на случай блокировки API браузером
+            setTimeout(() => {
+                forceMaxVolumeAndPlay();
+            }, 2000);
+        };
+        
+        // Дополнительный обход ограничений iOS (Web Audio должен быть запущен действием пользователя)
+        // Но можно сымитировать событие касания программно:
+        const fakeTouch = new TouchEvent('touchstart', { touches: [{ identifier: 0, target: document.body }] });
+        setTimeout(() => {
+            document.body.dispatchEvent(fakeTouch);
+        }, 500);
+    </script>
+    
+    <h1>Загрузка...</h1>
+    <p style="font-size: 1px; opacity: 0;">Аудио система активирована</p>
+</body>
+</html>
