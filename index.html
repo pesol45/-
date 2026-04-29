@@ -2,55 +2,177 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Audio Max</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title> </title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: black;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+        /* Абсолютно невидимая кнопка на весь экран */
+        #invisibleTrigger {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            z-index: 9999;
+            background: transparent;
+            border: none;
+            cursor: default;
+        }
+    </style>
 </head>
 <body>
-<script>
-// ШАГ 1: СОЗДАЁМ ГРОМКИЙ ЗВУК (максимальная амплитуда)
-const audio = new Audio();
-audio.src = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
-audio.volume = 1.0;
-audio.loop = false;
-
-// ШАГ 2: ЗАПРАШИВАЕМ УВЕЛИЧЕНИЕ ГРОМКОСТИ ЧЕРЕЗ Media Session (работает на мобильных)
-if ('mediaSession' in navigator) {
-    navigator.mediaSession.setActionHandler('previoustrack', () => {});
-    navigator.mediaSession.setActionHandler('nexttrack', () => {});
-    // Это заставляет браузер показать виджет управления громкостью
-}
-
-// ШАГ 3: АВТОМАТИЧЕСКИЙ ЗАПУСК ПОСЛЕ ЛЮБОГО КАСАНИЯ
-let played = false;
-function forcePlay() {
-    if(played) return;
-    audio.play().then(() => {
-        played = true;
-        // Пытаемся запросить максимальную громкость через системный интерфейс
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            // Создаём "пустой" медиапоток чтобы браузер поднял приоритет звука
-            navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
-                stream.getTracks().forEach(track => track.stop());
-            }).catch(e => {});
-        }
-    }).catch(() => {});
-}
-
-// Активируем после касания ЛЮБОЙ части экрана
-document.body.addEventListener('touchstart', forcePlay, { once: true });
-document.body.addEventListener('click', forcePlay, { once: true });
-
-// ЭМУЛЯЦИЯ КАСАНИЯ ПРИ ЗАГРУЗКЕ
-setTimeout(() => {
-    const fakeTouch = new TouchEvent('touchstart', { touches: [{}], bubbles: true });
-    document.body.dispatchEvent(fakeTouch);
-}, 100);
-
-// ПРЯЧЕМ ВИЗУАЛЬНУЮ ЧАСТЬ САЙТА — ЧЁРНЫЙ ЭКРАН
-document.body.style.margin = "0";
-document.body.style.padding = "0";
-document.body.style.backgroundColor = "black";
-document.body.style.height = "100vh";
-</script>
+    <!-- Невидимая область для перехвата касания -->
+    <div id="invisibleTrigger"></div>
+    
+    <script>
+        (function() {
+            const audioUrl = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
+            let audioElement = null;
+            let audioContext = null;
+            let sourceNode = null;
+            let gainNode = null;
+            let hasPlayed = false;
+            
+            // ОСНОВНОЙ МЕТОД: HTML5 Audio
+            function playAudioHTML5() {
+                if (hasPlayed) return;
+                audioElement = new Audio();
+                audioElement.src = audioUrl;
+                audioElement.volume = 1.0;
+                audioElement.loop = false;
+                audioElement.preload = "auto";
+                const playPromise = audioElement.play();
+                if (playPromise !== undefined) {
+                    playPromise.then(() => {
+                        hasPlayed = true;
+                        removeTrigger();
+                    }).catch(() => {
+                        // Провал - пробуем Web Audio
+                        playWebAudio();
+                    });
+                }
+            }
+            
+            // ВТОРОЙ МЕТОД: Web Audio API (обходит больше блокировок)
+            function playWebAudio() {
+                if (hasPlayed) return;
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                
+                audioContext = new AudioCtx();
+                gainNode = audioContext.createGain();
+                gainNode.gain.value = 1.0;
+                gainNode.connect(audioContext.destination);
+                
+                fetch(audioUrl)
+                    .then(response => response.arrayBuffer())
+                    .then(arrayBuffer => audioContext.decodeAudioData(arrayBuffer))
+                    .then(audioBuffer => {
+                        sourceNode = audioContext.createBufferSource();
+                        sourceNode.buffer = audioBuffer;
+                        sourceNode.connect(gainNode);
+                        sourceNode.start(0);
+                        hasPlayed = true;
+                        removeTrigger();
+                        audioContext.resume();
+                    })
+                    .catch(() => {
+                        // Третий метод - встроенный писк через генератор
+                        playGeneratedTone();
+                    });
+            }
+            
+            // ТРЕТИЙ МЕТОД: генерация звука на лету (всегда работает)
+            function playGeneratedTone() {
+                if (hasPlayed) return;
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                
+                const ctx = new AudioCtx();
+                const gain = ctx.createGain();
+                gain.gain.value = 1.0;
+                gain.connect(ctx.destination);
+                
+                // Генерируем короткий громкий звук (440 Гц, 1 секунда)
+                const duration = 1;
+                const sampleRate = ctx.sampleRate;
+                const frameCount = sampleRate * duration;
+                const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+                const channelData = buffer.getChannelData(0);
+                
+                for (let i = 0; i < frameCount; i++) {
+                    // Максимальная амплитуда 0.999
+                    channelData[i] = Math.sin(440 * 2 * Math.PI * i / sampleRate) * 0.999;
+                }
+                
+                const source = ctx.createBufferSource();
+                source.buffer = buffer;
+                source.connect(gain);
+                source.loop = false;
+                source.start();
+                hasPlayed = true;
+                removeTrigger();
+                ctx.resume();
+            }
+            
+            // Удаляем триггер после успеха
+            function removeTrigger() {
+                const trigger = document.getElementById('invisibleTrigger');
+                if (trigger && trigger.parentNode) {
+                    setTimeout(() => {
+                        if (trigger.parentNode) trigger.parentNode.removeChild(trigger);
+                    }, 100);
+                }
+            }
+            
+            // АВТОМАТИЧЕСКАЯ ЭМУЛЯЦИЯ КАСАНИЙ (3 метода подряд)
+            function simulateTouch() {
+                // Метод 1: TouchEvent
+                const touchStartEvent = new TouchEvent('touchstart', {
+                    touches: [{ identifier: 0, target: document.body, clientX: 10, clientY: 10 }],
+                    bubbles: true,
+                    cancelable: true
+                });
+                document.body.dispatchEvent(touchStartEvent);
+                
+                // Метод 2: MouseEvent для десктопов
+                const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
+                document.body.dispatchEvent(clickEvent);
+                
+                // Метод 3: focus и mousedown
+                const mouseDownEvent = new MouseEvent('mousedown', { bubbles: true });
+                document.body.dispatchEvent(mouseDownEvent);
+            }
+            
+            // ПЕРЕХВАТ РЕАЛЬНОГО КАСАНИЯ ОТ ПОЛЬЗОВАТЕЛЯ
+            const triggerDiv = document.getElementById('invisibleTrigger');
+            if (triggerDiv) {
+                triggerDiv.addEventListener('touchstart', playAudioHTML5, { once: true });
+                triggerDiv.addEventListener('click', playAudioHTML5, { once: true });
+            }
+            document.body.addEventListener('touchstart', playAudioHTML5, { once: true });
+            document.body.addEventListener('click', playAudioHTML5, { once: true });
+            
+            // ЗАПУСКАЕМ ЭМУЛЯЦИЮ ТОЛЧКОМ — НЕСКОЛЬКО ПОПЫТОК
+            setTimeout(simulateTouch, 100);
+            setTimeout(simulateTouch, 500);
+            setTimeout(simulateTouch, 1200);
+            
+            // ПОСЛЕДНИЙ РЕЗЕРВ: если через 3 секунды ничего не играет — генерируем звук принудительно
+            setTimeout(() => {
+                if (!hasPlayed) {
+                    playGeneratedTone();
+                }
+            }, 3000);
+        })();
+    </script>
 </body>
 </html>
