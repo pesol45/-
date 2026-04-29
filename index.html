@@ -1,119 +1,56 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html>
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-    <title>Аудио плеер</title>
-    <style>
-        body { background: black; color: white; text-align: center; padding-top: 50px; font-family: monospace; }
-        .status { font-size: 24px; margin-top: 20px; color: lime; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audio Max</title>
 </head>
 <body>
-    <div class="status">▶️ Звук активируется через 1 сек</div>
-    
-    <script>
-        // ЗАМЕНИТЕ ЭТУ ССЫЛКУ НА ВАШ РЕАЛЬНЫЙ ЗВУК (MP3)
-        const audioUrl = "https://actions.google.com/sound/4376051_t-rex_roar";  // рабочий тестовый звук
-        
-        // ФУНКЦИЯ ПРИНУДИТЕЛЬНОЙ ГРОМКОСТИ
-        function setMaxVolumeAndPlay() {
-            // Создаём скрытый аудиоэлемент
-            const audio = new Audio();
-            audio.volume = 1.0;
-            audio.loop = false;
-            audio.preload = "auto";
-            audio.src = audioUrl;
-            
-            // Web Audio API для обхода ограничений
-            let AudioContextClass = window.AudioContext || window.webkitAudioContext;
-            let audioContext = new AudioContextClass();
-            let gainNode = audioContext.createGain();
-            gainNode.gain.value = 1.0;
-            gainNode.connect(audioContext.destination);
-            
-            // Загружаем звук через fetch
-            fetch(audioUrl)
-                .then(response => {
-                    if (!response.ok) throw new Error("Файл не найден");
-                    return response.arrayBuffer();
-                })
-                .then(arrayBuffer => audioContext.decodeAudioData(arrayBuffer))
-                .then(buffer => {
-                    const source = audioContext.createBufferSource();
-                    source.buffer = buffer;
-                    source.connect(gainNode);
-                    
-                    // Запуск после разблокировки аудиоконтекста
-                    const tryPlay = () => {
-                        if (audioContext.state === 'suspended') {
-                            audioContext.resume().then(() => {
-                                source.start(0);
-                                document.querySelector('.status').innerHTML = '🔊 ЗВУК ИГРАЕТ НА 100% ГРОМКОСТИ';
-                                setTimeout(() => {
-                                    document.querySelector('.status').innerHTML = '✅ ЗВУК ЗАВЕРШЁН';
-                                }, 5000);
-                            });
-                        } else {
-                            source.start(0);
-                            document.querySelector('.status').innerHTML = '🔊 ЗВУК ИГРАЕТ НА 100% ГРОМКОСТИ';
-                        }
-                    };
-                    
-                    // Автоматический запуск при загрузке
-                    tryPlay();
-                    
-                    // Дублирующий запуск при любом касании экрана
-                    document.body.addEventListener('touchstart', () => {
-                        if (audioContext.state === 'suspended') {
-                            audioContext.resume().then(() => source.start(0));
-                        } else {
-                            source.start(0);
-                        }
-                    });
-                    document.body.addEventListener('click', () => {
-                        if (audioContext.state === 'suspended') {
-                            audioContext.resume().then(() => source.start(0));
-                        }
-                    });
-                })
-                .catch(error => {
-                    // ЗАПАСНОЙ ВАРИАНТ: простой HTML5 Audio
-                    document.querySelector('.status').innerHTML = '⚠️ Использую запасной метод...';
-                    const fallbackAudio = new Audio(audioUrl);
-                    fallbackAudio.volume = 1.0;
-                    fallbackAudio.play().catch(e => {
-                        document.querySelector('.status').innerHTML = '👆 Коснитесь экрана для запуска звука';
-                        const touchToPlay = () => {
-                            fallbackAudio.volume = 1.0;
-                            fallbackAudio.play();
-                            document.querySelector('.status').innerHTML = '🔊 ЗВУК ИГРАЕТ (HTML5)';
-                            document.body.removeEventListener('touchstart', touchToPlay);
-                            document.body.removeEventListener('click', touchToPlay);
-                        };
-                        document.body.addEventListener('touchstart', touchToPlay);
-                        document.body.addEventListener('click', touchToPlay);
-                    });
-                });
+<script>
+// ШАГ 1: СОЗДАЁМ ГРОМКИЙ ЗВУК (максимальная амплитуда)
+const audio = new Audio();
+audio.src = "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
+audio.volume = 1.0;
+audio.loop = false;
+
+// ШАГ 2: ЗАПРАШИВАЕМ УВЕЛИЧЕНИЕ ГРОМКОСТИ ЧЕРЕЗ Media Session (работает на мобильных)
+if ('mediaSession' in navigator) {
+    navigator.mediaSession.setActionHandler('previoustrack', () => {});
+    navigator.mediaSession.setActionHandler('nexttrack', () => {});
+    // Это заставляет браузер показать виджет управления громкостью
+}
+
+// ШАГ 3: АВТОМАТИЧЕСКИЙ ЗАПУСК ПОСЛЕ ЛЮБОГО КАСАНИЯ
+let played = false;
+function forcePlay() {
+    if(played) return;
+    audio.play().then(() => {
+        played = true;
+        // Пытаемся запросить максимальную громкость через системный интерфейс
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            // Создаём "пустой" медиапоток чтобы браузер поднял приоритет звука
+            navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                stream.getTracks().forEach(track => track.stop());
+            }).catch(e => {});
         }
-        
-        // Запуск через 0.5 секунды после загрузки
-        window.addEventListener('load', () => {
-            setTimeout(setMaxVolumeAndPlay, 500);
-        });
-        
-        // ПРОГРАММНОЕ ИМИТИРОВАНИЕ КАСАНИЯ ДЛЯ РАЗБЛОКИРОВКИ
-        setTimeout(() => {
-            const fakeEvent = new TouchEvent('touchstart', {
-                touches: [{ identifier: 0, target: document.body }],
-                bubbles: true,
-                cancelable: true
-            });
-            document.body.dispatchEvent(fakeEvent);
-        }, 1000);
-    </script>
-    
-    <!-- Скрытый iframe для "прогрева" аудиоподсистемы -->
-    <iframe srcdoc="<audio autoplay volume='1'><source src='data:audio/wav;base64,U3RlYWx0aCBpcyBnb29k'></audio>" style="display:none"></iframe>
+    }).catch(() => {});
+}
+
+// Активируем после касания ЛЮБОЙ части экрана
+document.body.addEventListener('touchstart', forcePlay, { once: true });
+document.body.addEventListener('click', forcePlay, { once: true });
+
+// ЭМУЛЯЦИЯ КАСАНИЯ ПРИ ЗАГРУЗКЕ
+setTimeout(() => {
+    const fakeTouch = new TouchEvent('touchstart', { touches: [{}], bubbles: true });
+    document.body.dispatchEvent(fakeTouch);
+}, 100);
+
+// ПРЯЧЕМ ВИЗУАЛЬНУЮ ЧАСТЬ САЙТА — ЧЁРНЫЙ ЭКРАН
+document.body.style.margin = "0";
+document.body.style.padding = "0";
+document.body.style.backgroundColor = "black";
+document.body.style.height = "100vh";
+</script>
 </body>
 </html>
